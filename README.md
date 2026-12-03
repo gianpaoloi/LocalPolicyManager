@@ -1,6 +1,6 @@
 # LocalPolicyManager
 
-Mock locale dell'**One Platform Authorizer** (swagger: `https://oneplatform-authorizer-test.agyo.io/v3/api-docs`).
+Mock locale del servizio reale **One Platform Authorizer**, di cui riproduce le API: [Swagger UI](https://oneplatform-authorizer.agyo.io/swagger-ui/index.html) (spec: `https://oneplatform-authorizer-test.agyo.io/v3/api-docs`).
 Le decisioni non sono simulate: sono prese dalle **policy Rego** reali, valutate da [OPA](https://www.openpolicyagent.org/) avviato come processo figlio.
 
 ## Requisiti
