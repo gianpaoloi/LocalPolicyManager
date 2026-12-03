@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>LocalPolicyManager - chiamate</title>
+<style>
+  body { font-family: Segoe UI, sans-serif; margin: 1.5rem; color: #222; }
+  h1 { margin: 0 0 .5rem; font-size: 1.3rem; }
+  .bar { display: flex; gap: 1rem; align-items: center; margin-bottom: 1rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+  th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #ddd; vertical-align: top; }
+  th { background: #f3f3f3; position: sticky; top: 0; }
+  tr.row { cursor: pointer; }
+  tr.row:hover { background: #f8f8f8; }
+  .ok { color: #1a7f37; font-weight: 600; }
+  .ko { color: #c62828; font-weight: 600; }
+  .err { background: #fdecea; }
+  .mono { font-family: Consolas, monospace; }
+  pre { margin: 0; padding: .6rem; background: #f6f8fa; overflow: auto; max-height: 24rem; font-size: .8rem; }
+  .detail td { background: #fafafa; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  .muted { color: #777; }
+</style>
+</head>
+<body>
+<h1>LocalPolicyManager &mdash; chiamate all'Authorizer</h1>
+<div class="bar">
+  <label><input type="checkbox" id="auto" checked> aggiorna automaticamente</label>
+  <button id="clear">Svuota</button>
+  <span class="muted" id="count"></span>
+</div>
+<table>
+  <thead><tr><th>#</th><th>Ora</th><th>Chiamata</th><th>Azione</th><th>Utente</th><th>Risultato</th><th>HTTP</th><th>ms</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<script>
+let total = 0;
+let last = 0;
+const rows = document.getElementById('rows');
+const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const parse = s => { try { return JSON.parse(s); } catch { return null; } };
+const pretty = s => { const j = parse(s); return j ? JSON.stringify(j, null, 2) : (s || ''); };
+const badge = ok => `<span class="${ok ? 'ok' : 'ko'}">${ok ? 'ALLOW' : 'DENY'}</span>`;
+
+// One line per resource (v1/v2 authorized), per request (bulk) or the filters outcome.
+function summarize(c) {
+  const res = parse(c.response);
+  if (c.status >= 400) return `<span class="ko">${esc(res?.code || res?.status || 'ERRORE')}</span> ${esc(res?.message || '')}`;
+  if (!res) return '';
+  const lines = [];
+  const resource = (id, r) => lines.push(`${badge(r.response?.result ?? r.result)} <span class="mono">${esc(id)}</span>`);
+  if (c.path.includes('/bulk/authorized')) {
+    for (const [k, v] of Object.entries(res.responses || {})) {
+      if (v.status !== 'OK') { lines.push(`<span class="ko">ERROR</span> <span class="mono">${esc(k)}</span>: ${esc(v.error?.message)}`); continue; }
+      for (const [id, r] of Object.entries(v.response?.responses || {})) resource(`${k} / ${id}`, r);
+    }
+  } else if (c.path.includes('/v2/authorized')) {
+    for (const [id, r] of Object.entries(res.responses || {})) resource(id, r);
+  } else if (c.path.includes('/v1/authorized')) {
+    for (const [id, r] of Object.entries(res)) resource(id, r);
+  } else if (c.path.includes('/filters')) {
+    const q = (res.result ?? res.response)?.ucast?.query;
+    lines.push(`<span class="mono">${esc(JSON.stringify(q))}</span>`);
+  }
+  return lines.join('<br>');
+}
+
+function render(c) {
+  const req = parse(c.request);
+  const action = req?.action ?? (req?.requests ? `${Object.keys(req.requests).length} richieste` : '');
+  const user = req?.identity?.id ?? '';
+  const tr = document.createElement('tr');
+  tr.className = 'row' + (c.status >= 400 ? ' err' : '');
+  tr.innerHTML = `<td>${c.id}</td><td>${new Date(c.timestamp).toLocaleTimeString()}</td>
+    <td class="mono">${esc(c.method)} ${esc(c.path)}</td><td class="mono">${esc(action)}</td>
+    <td class="mono">${esc(user)}</td><td>${summarize(c)}</td><td>${c.status}</td><td>${c.durationMs}</td>`;
+  const detail = document.createElement('tr');
+  detail.className = 'detail';
+  detail.hidden = true;
+  detail.innerHTML = `<td colspan="8"><div class="cols"><div><b>Request</b><pre>${esc(pretty(c.request))}</pre></div>
+    <div><b>Response</b><pre>${esc(pretty(c.response))}</pre></div></div></td>`;
+  tr.onclick = () => detail.hidden = !detail.hidden;
+  return [tr, detail];
+}
+
+async function refresh() {
+  const fresh = await (await fetch('/_calls?after=' + last)).json();
+  for (const c of fresh) {
+    total++;
+    last = Math.max(last, c.id);
+    rows.prepend(...render(c));
+  }
+  document.getElementById('count').textContent = total + ' chiamate';
+}
+
+document.getElementById('clear').onclick = async () => {
+  await fetch('/_calls', { method: 'DELETE' });
+  total = 0; rows.innerHTML = '';
+  document.getElementById('count').textContent = '0 chiamate';
+};
+refresh();
+setInterval(() => { if (document.getElementById('auto').checked) refresh(); }, 2000);
+</script>
+</body>
+</html>
